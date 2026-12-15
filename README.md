@@ -6,7 +6,21 @@ On an M3 Ultra, the optimized MLX trainer fine-tuned ModernBERT **1.39–1.61×
 faster than the MLX reference** and **1.63–1.67× faster than PyTorch MPS**
 on JNLI and livedoor.
 
-[Run the benchmarks](benchmark/README.md) · [Read the training loop](benchmark/mlx_fast.py) · [Use local attention](#use-local-attention-in-your-own-model)
+## Why it's faster
+
+The [optimized trainer](benchmark/mlx_fast.py) reduces how much data the GPU
+moves and how much work it does per step.
+
+- **Attention.** A Metal kernel splits Q, K and V and applies rotary embeddings
+  in one pass. Local layers skip whole blocks outside the ±64-token window
+  when the sequence is longer than 128 tokens.
+- **Feed-forward layers.** The GeGLU backward pass looks up precomputed BF16
+  values instead of recomputing them for every token.
+- **Linear projections.** The trainer uses Metal Performance Primitives for
+  selected matrix shapes based on batch size and sequence length.
+- **AdamW.** The optimizer packs weights and moments together. For up to 32
+  batches at a time, it updates only the embedding rows those batches use,
+  then applies the deferred updates to the remaining rows in one pass.
 
 ## Training time
 
@@ -19,28 +33,38 @@ The optimized trainer matched the MLX reference **byte for byte** on final
 weights and validation logits. [Validation accuracy](benchmark/README.md#training-time-on-an-m3-ultra)
 was similar across all three trainers.
 
-Each run used 1,024 training examples, batch 16, one epoch and seed 42.
-We timed each trainer once. The [MLX reference](benchmark/mlx_standard.py)
-uses MLX 0.32.5 attention and AdamW. The two MLX trainers share a fixed
-summation order for repeated token gradients. See the [default MLX lookup comparison](benchmark/README.md#default-mlx-lookup).
+MLX 0.32.5, 1,024 training examples per task, batch 16, one epoch, seed 42.
+Each trainer ran once. Both MLX trainers sum repeated token gradients in
+a fixed order. See the [default MLX lookup comparison](benchmark/README.md#default-mlx-lookup).
 
-In an earlier [full-corpus run](benchmark/README.md#full-corpus-accuracy)
-with variable-length batches, optimized MLX trained on all 5,895 livedoor
-articles in **296 s** versus **419 s** for the MLX reference (**1.42×**).
+In an earlier [full-corpus run](benchmark/README.md#full-corpus-accuracy),
+optimized MLX trained on all 5,895 livedoor articles in **296 s** versus
+**419 s** for the MLX reference (**1.42×**).
 
-## Use local attention in your own model
+## Usage
 
-From the repository root, install with [uv](https://docs.astral.sh/uv/) on
-an Apple Silicon Mac with BF16 support.
+Run these commands from the repository root on an Apple Silicon Mac with
+BF16 support and [uv](https://docs.astral.sh/uv/) installed.
+
+### Try the full training loop
 
 ```sh
 uv venv --python 3.11
-uv pip install .
+source .venv/bin/activate
+uv pip install '.[benchmark]'
+python -m benchmark.mlx_fast jnli --train-size 1024
 ```
 
-Call `local_attention` after rotary embeddings and before merging heads.
-Leave global layers unchanged. This applies only the local attention
-optimization. The benchmark also uses the other training kernels.
+The first run downloads the model and dataset. The script fine-tunes for
+one epoch and prints training time and validation accuracy. It saves no
+trained weights. See the [benchmark guide](benchmark/README.md) to compare
+trainers, change the sequence length or reduce memory use.
+
+### Use local attention in your own model
+
+For the standalone kernel, install with `uv pip install .` in your MLX
+environment. Call `local_attention` after rotary embeddings and before
+merging heads. Leave global layers unchanged.
 
 ```python
 from modernbert_mlx import local_attention
@@ -50,23 +74,20 @@ from modernbert_mlx import local_attention
 out = local_attention(q, k, v, attention_mask)
 ```
 
-The function scales queries by 1/8 and attends up to 64 positions in each
-direction. It supports lengths 1–8,192 and first-order gradients.
-The score matrix still uses quadratic memory. For long training runs,
-see [batch sizes and attention checkpointing](benchmark/README.md#long-sequences).
+The kernel scales queries by 1/8 and attends up to 64 positions in each
+direction. It supports first-order gradients and lengths 1–8,192.
+Score matrices still use quadratic memory.
 
 On an M3 Ultra with macOS 26, lengths 65–8,192 use Metal automatically.
-Other configurations default to dense MLX. Use `engine="metal"` to try the
-kernel on another Metal GPU or `engine="dense"` to force the reference path.
+Other configurations default to dense MLX. Use `engine="metal"` to try
+the kernel on another Metal GPU or `engine="dense"` for the reference path.
 
-## Verify locally
-
-Run the tests from the repository root after installation. No model or
-dataset is required.
+<details>
+<summary>Verify locally without downloading a model or dataset</summary>
 
 ```sh
-.venv/bin/python -m unittest discover -s tests
-.venv/bin/python -m benchmark.attention --check-only
+python -m unittest discover -s tests
+python -m benchmark.attention --check-only
 ```
 
 The tests compare outputs and gradients for attention, RoPE, GeGLU and
@@ -74,11 +95,13 @@ supported Metal projections. They also cover batch splitting, bucketing,
 CLS-only training, repeated token IDs and AdamW weights and moments.
 The attention check prints the engine selected by `auto`.
 
-For an optional, memory-intensive check of long sequences and batch splitting, run
+For a memory-intensive check of long sequences and batch splitting, run
 
 ```sh
-.venv/bin/python -m benchmark.attention --check-only --length 8192 --batch 2
+python -m benchmark.attention --check-only --length 8192 --batch 2
 ```
+
+</details>
 
 ## License and attribution
 
