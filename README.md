@@ -22,6 +22,9 @@ moves and how much work it does per step.
   batches at a time, it updates only the embedding rows those batches use,
   then applies the deferred updates to the remaining rows in one pass.
 
+[Lean proofs](proofs/README.md) show that windowed AdamW and local attention
+(forward and backward) match their dense formulas in exact real arithmetic.
+
 ## Training time
 
 | Task | Tokens | PyTorch MPS | MLX reference | Optimized MLX |

@@ -1,0 +1,26 @@
+name: Lean proofs
+on:
+  push:
+    paths: ['proofs/**', '.github/workflows/proofs.yml']
+  pull_request:
+    paths: ['proofs/**', '.github/workflows/proofs.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: leanprover/lean-action@v1
+        with:
+          lake-package-directory: proofs
+          auto-config: 'false'
+          build: 'false'
+          use-mathlib-cache: 'false'
+          use-github-cache: 'false'
+      - working-directory: proofs
+        run: |
+          lake exe cache get Mathlib.Analysis.Real.Sqrt Mathlib.Analysis.Complex.Exponential
+          lake build

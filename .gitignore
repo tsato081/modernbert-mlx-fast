@@ -20,3 +20,4 @@ results/
 dist/
 build/
 *.egg-info/
+.lake/
