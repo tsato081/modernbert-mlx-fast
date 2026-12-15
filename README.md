@@ -2,29 +2,31 @@
 
 MLX and Metal kernels for [SB Intuitions’ ModernBERT-ja-310M](https://huggingface.co/sbintuitions/modernbert-ja-310m).
 
-On an M3 Ultra, we fine-tuned ModernBERT on all 5,895 livedoor training
-articles **1.42× faster** than our MLX reference. Training took 4 min 56 s
-instead of 6 min 59 s. Both runs reached **97.89% validation accuracy** and
-produced byte-identical final weights and validation logits.
+On an M3 Ultra, the optimized MLX trainer fine-tuned ModernBERT **1.39–1.50×
+faster than the MLX reference** and **1.56–1.62× faster than PyTorch MPS**
+on JNLI and livedoor.
 
 [Run the benchmarks](benchmark/README.md) · [Read the training loop](benchmark/mlx_fast.py) · [Use local attention](#use-local-attention-in-your-own-model)
 
 ## Training time
 
-| Dataset | Training examples | Tokens | MLX reference | Optimized MLX | Speedup | Accuracy (both) |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| JNLI | 1,024 | 128 | 16.00 s | **10.66 s** | 1.50× | 84.06% |
-| livedoor | 1,024 | 384 | 38.40 s | **27.70 s** | 1.39× | 88.79% |
-| livedoor | 5,895 | Variable | 419.00 s | **295.84 s** | 1.42× | 97.89% |
+| Task | Tokens | PyTorch MPS | MLX reference | Optimized MLX |
+| --- | ---: | ---: | ---: | ---: |
+| JNLI | 128 | 16.59 s | 16.00 s | **10.66 s** |
+| livedoor | 384 | 44.96 s | 38.40 s | **27.70 s** |
 
-MLX 0.32.5, batch 16, one epoch, seed 42, one run per trainer. The full
-livedoor run grouped articles by length and kept every token. Speedup
-varies with sequence length, batch size and padding.
+The optimized trainer matched the MLX reference **byte for byte** on final
+weights and validation logits. [Validation accuracy](benchmark/README.md#training-time-on-an-m3-ultra)
+was similar across all three trainers.
 
-These times cover the full training loop, including attention, rotary
-embeddings, GeGLU, projections and AdamW. Both trainers sum repeated
-token gradients in a fixed order. See the [comparison with PyTorch MPS](benchmark/README.md#training-time-on-an-m3-ultra)
-and [measurement details](benchmark/README.md#measurement-details).
+Each run used 1,024 training examples, batch 16, one epoch and seed 42.
+We timed each trainer once. The [MLX reference](benchmark/mlx_standard.py)
+uses MLX 0.32.5 attention and AdamW. The two MLX trainers share a fixed
+summation order for repeated token gradients.
+
+In a separate [full-corpus run](benchmark/README.md#full-corpus-accuracy)
+with variable-length batches, optimized MLX trained on all 5,895 livedoor
+articles in **296 s** versus **419 s** for the MLX reference (**1.42×**).
 
 ## Use local attention in your own model
 
@@ -67,9 +69,15 @@ dataset is required.
 .venv/bin/python -m benchmark.attention --check-only
 ```
 
-The tests cover attention outputs and gradients, repeated token IDs,
-projection routing and AdamW weights and moments. Remove `--check-only`
-to time the [attention kernel](modernbert_mlx/kernels/attention.py).
+The tests cover attention outputs and gradients, length bucketing, repeated
+token IDs, projection routing, and AdamW weights and moments. On Macs with
+Metal Performance Primitives, they also check projection outputs and gradients.
+
+For an optional, memory-intensive check of long sequences and batch splitting, run
+
+```sh
+.venv/bin/python -m benchmark.attention --check-only --length 8192 --batch 2
+```
 
 ## License and attribution
 

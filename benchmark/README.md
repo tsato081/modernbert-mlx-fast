@@ -32,8 +32,8 @@ Times exclude setup and evaluation.
 | JNLI (128) | 16.59 s | 16.00 s | **10.66 s** | **1.50×** | 83.36% / 84.06% |
 | livedoor (384) | 44.96 s | 38.40 s | **27.70 s** | **1.39×** | 88.79% / 88.79% |
 
-Both MLX trainers produced byte-identical final weights and validation
-logits. They share a [custom embedding backward pass](mlx_common.py) that
+Optimized MLX matched the MLX reference byte for byte on final weights
+and validation logits. The two MLX trainers share a [custom embedding backward pass](mlx_common.py) that
 sums repeated token gradients in a fixed order. We haven't timed the default
 MLX lookup separately.
 
@@ -46,14 +46,17 @@ computes just the first query in the final training layer on either MLX trainer.
 <summary>Earlier full training runs at fixed lengths</summary>
 
 These runs used the default lengths (128 and 384), one epoch, batch 16 and
-seed 42, before the extension to 1,024 tokens. Both MLX trainers produced
-byte-identical final weights and validation logits on each task.
+seed 42. Both MLX trainers produced byte-identical final weights and
+validation logits on each task.
 
 | Backend | JNLI time | Accuracy | livedoor time | Accuracy |
 | --- | ---: | ---: | ---: | ---: |
 | PyTorch MPS | 323.88 s | 94.12% | 258.38 s | 97.28% |
 | MLX reference | 311.26 s | 93.26% | 221.38 s | 96.60% |
 | Optimized MLX | 190.35 s | 93.26% | 158.56 s | 96.60% |
+
+PyTorch MPS scored slightly higher on both tasks in these single-seed runs.
+We haven't isolated the cause of the difference.
 
 </details>
 
