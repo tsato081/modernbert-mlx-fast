@@ -23,17 +23,19 @@ def mpp_kernel():
         source="""
     using namespace mpp;
     using namespace mpp::tensor_ops;
-    constexpr auto desc=matmul2d_descriptor(M,N,int(dynamic_extent),TA,TB,false);
-    matmul2d<desc,execution_simdgroups<4>> op;
-    auto x=tensor(const_cast<device bfloat*>(a),dextents<int32_t,2>(a_shape[1],a_shape[0]));
-    auto w=tensor(const_cast<device bfloat*>(b),dextents<int32_t,2>(b_shape[1],b_shape[0]));
-    int rows=TA?a_shape[1]:a_shape[0],cols=TB?b_shape[0]:b_shape[1];
-    auto y=tensor(c,dextents<int32_t,2>(cols,rows));
-    int i=threadgroup_position_in_grid.y*M,j=threadgroup_position_in_grid.x*N;
-    auto xt=x.slice(TA?i:0,TA?0:i);
-    auto wt=w.slice(TB?0:j,TB?j:0);
-    auto yt=y.slice(j,i);
-    op.run(xt,wt,yt);
+    constexpr auto desc = matmul2d_descriptor(M, N, int(dynamic_extent), TA, TB, false);
+    matmul2d<desc, execution_simdgroups<4>> op;
+    auto x =
+        tensor(const_cast<device bfloat*>(a), dextents<int32_t, 2>(a_shape[1], a_shape[0]));
+    auto w =
+        tensor(const_cast<device bfloat*>(b), dextents<int32_t, 2>(b_shape[1], b_shape[0]));
+    int rows = TA ? a_shape[1] : a_shape[0], cols = TB ? b_shape[0] : b_shape[1];
+    auto y = tensor(c, dextents<int32_t, 2>(cols, rows));
+    int i = threadgroup_position_in_grid.y * M, j = threadgroup_position_in_grid.x * N;
+    auto xt = x.slice(TA ? i : 0, TA ? 0 : i);
+    auto wt = w.slice(TB ? 0 : j, TB ? j : 0);
+    auto yt = y.slice(j, i);
+    op.run(xt, wt, yt);
 """,
     )
 

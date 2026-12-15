@@ -8,6 +8,14 @@ from benchmark.common import batches, evaluate_batches
 
 
 class BatchesTest(TestCase):
+    def test_empty_bucket(self):
+        for width in (32, 300):
+            ids = np.zeros((2, width), np.int32)
+            data = ids, ids.astype(bool), np.arange(2)
+            ((tokens, mask, _),) = batches(data, 2, bucket=True)
+            self.assertEqual(tokens.shape, (2, min(width, 128)))
+            self.assertFalse(mask.any())
+
     def test_buckets(self):
         lengths = np.array([129, 2, 2, 301, 257, 128, 13])
         mask = np.arange(301) < lengths[:, None]

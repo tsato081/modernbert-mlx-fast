@@ -63,6 +63,7 @@ def encode(
         inputs = norm(prefix + "attn_norm", hidden) if index else hidden
         qkv = project(weights, prefix + "attn.Wqkv", inputs)
         theta = config.rope_parameters[kind]["rope_theta"]
+        # Keep the final layer on the same SDPA path for full and CLS-only queries.
         if kind in training and index != len(config.layer_types) - 1:
             query, key, value = make(theta)(qkv)
             attended = training[kind](query, key, value)

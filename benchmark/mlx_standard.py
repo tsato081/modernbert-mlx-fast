@@ -1,5 +1,7 @@
 """MLX standard operations and AdamW."""
 
+from operator import getitem
+
 import mlx.core as mx
 import mlx.optimizers as optim
 
@@ -9,12 +11,13 @@ from .common import run
 from .mlx_common import evaluate, load, objective, ordered_lookup
 
 
-def setup(cache, head, *, cls_only=False):
+def setup(cache, head, *, cls_only=False, native_lookup=False):
     cfg, params = load(cache, head)
+    lookup = getitem if native_lookup else ordered_lookup
     opt = optim.AdamW(learning_rate=1e-5, weight_decay=0.01, bias_correction=True)
 
     def encoder(weights, ids, mask):
-        return encode(weights, cfg, ids, mask, cls_only=cls_only, lookup=ordered_lookup)
+        return encode(weights, cfg, ids, mask, cls_only=cls_only, lookup=lookup)
 
     step = objective(encoder)
 

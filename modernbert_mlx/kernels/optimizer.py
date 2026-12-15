@@ -2,22 +2,22 @@
 
 from functools import cache, partial
 
-import mlx.core as m
+import mlx.core as mx
 
 from ..adamw import FusedAdamW, adam_kernel
 from ..model import EMBEDDING
 
-bf = m.bfloat16
+bf = mx.bfloat16
 
 
-@partial(m.compile, shapeless=True)
+@partial(mx.compile, shapeless=True)
 def base(p, g, h, v, *s):
-    w, a, b = adam_kernel(p, g.astype(m.float32), h, v, *s)
+    w, a, b = adam_kernel(p, g.astype(mx.float32), h, v, *s)
     return w, a, b, w.astype(bf)
 
 
 def pack(p, h, v):
-    return m.stack([x.reshape(-1, 4) for x in (p, h, v)], axis=1)
+    return mx.stack([x.reshape(-1, 4) for x in (p, h, v)], axis=1)
 
 
 def unpack(t, shape):
@@ -26,47 +26,47 @@ def unpack(t, shape):
 
 @cache
 def kernel():
-    return m.fast.metal_kernel(
+    return mx.fast.metal_kernel(
         name="adam_vec",
         input_names=["x", "g", "s"],
         output_names=["y", "w"],
         source="""
 #pragma clang fp contract(off)
-    uint pos=thread_position_in_grid.x;
-    auto src=(device const float4*)x;
-    auto dst=(device float4*)y;
-    for(uint t=0;t<N;t++){
-        uint i=pos*N+t;
-        float4 p=src[i*3],h=src[i*3+1],v=src[i*3+2];
-        float4 a=float4(((device const bfloat4*)g)[i]);
-        h=0.9f*h+0.1f*a;
-        v=0.999f*v+0.001f*(a*a);
-        p=p*s[0]-(s[1]*h)/(precise::sqrt(v)*s[2]+1.e-8f);
-        dst[i*3]=p;dst[i*3+1]=h;dst[i*3+2]=v;
-        ((device bfloat4*)w)[i]=bfloat4(p);
-    }
+    uint i = thread_position_in_grid.x;
+    auto src = (device const float4*)x;
+    auto dst = (device float4*)y;
+    float4 weight = src[3 * i];
+    float4 mean = src[3 * i + 1];
+    float4 variance = src[3 * i + 2];
+    float4 grad = float4(((device const bfloat4*)g)[i]);
+    mean = 0.9f * mean + 0.1f * grad;
+    variance = 0.999f * variance + 0.001f * (grad * grad);
+    weight = weight * s[0] - (s[1] * mean) / (precise::sqrt(variance) * s[2] + 1.e-8f);
+    dst[3 * i] = weight;
+    dst[3 * i + 1] = mean;
+    dst[3 * i + 2] = variance;
+    ((device bfloat4*)w)[i] = bfloat4(weight);
 """,
     )
 
 
-def vec(x, g, s, n=2):
+def vec(x, g, s):
     return kernel()(
         inputs=[x, g, s],
-        template=[("N", n)],
-        grid=(g.size // (4 * n), 1, 1),
+        grid=(g.size // 4, 1, 1),
         threadgroup=(256, 1, 1),
         output_shapes=[x.shape, g.shape],
-        output_dtypes=[m.float32, bf],
+        output_dtypes=[mx.float32, bf],
     )
 
 
 def eligible(x):
-    return x.size >= 768 and x.size % 8 == 0
+    return x.size >= 768 and x.size % 4 == 0
 
 
 def init(p):
     return {
-        k: pack(x, m.zeros_like(x), m.zeros_like(x)) if k != EMBEDDING and eligible(x) else x
+        k: pack(x, mx.zeros_like(x), mx.zeros_like(x)) if k != EMBEDDING and eligible(x) else x
         for k, x in p.items()
     }
 
@@ -88,9 +88,9 @@ class Vector(FusedAdamW):
         if p.ndim == 3:
             if self.schedule is None:
                 a, b, c, d = self.scalars
-                self.schedule = m.stack([1 - a * b, c, d])
-            w, self.cache[id(p)] = vec(p, g, self.schedule, 1)
-        elif g.dtype == m.float32:
+                self.schedule = mx.stack([1 - a * b, c, d])
+            w, self.cache[id(p)] = vec(p, g, self.schedule)
+        elif g.dtype == mx.float32:
             w = super().apply_single(g, p, state)
             self.cache[id(p)] = w
         else:

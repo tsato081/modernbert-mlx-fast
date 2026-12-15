@@ -26,19 +26,19 @@ def _resources():
         input_names=["packed", "upstream", "table", "constants"],
         output_names=["result"],
         source="""
-            uint pos = thread_position_in_grid.x;
-            uint index = (pos / WIDTH) * (2 * WIDTH) + pos % WIDTH;
-            T gate = packed[index];
-            T value = packed[index + WIDTH];
-            T grad = upstream[pos];
-            uint lookup = uint(as_type<ushort>(gate)) * 3;
-            T scale = T(value * grad) * T(0.5f);
-            T term = T(T(constants[0] * T(gate * scale)) * table[lookup + 1]);
-            volatile T direct = T(table[lookup] * scale);
-            volatile T chain = T(float(term) / float(constants[1]));
-            result[index] = direct + chain;
-            result[index + WIDTH] = table[lookup + 2] * grad;
-        """,
+    uint pos = thread_position_in_grid.x;
+    uint index = (pos / WIDTH) * (2 * WIDTH) + pos % WIDTH;
+    T gate = packed[index];
+    T value = packed[index + WIDTH];
+    T grad = upstream[pos];
+    uint lookup = uint(as_type<ushort>(gate)) * 3;
+    T scale = T(value * grad) * T(0.5f);
+    T term = T(T(constants[0] * T(gate * scale)) * table[lookup + 1]);
+    volatile T direct = T(table[lookup] * scale);
+    volatile T chain = T(float(term) / float(constants[1]));
+    result[index] = direct + chain;
+    result[index + WIDTH] = table[lookup + 2] * grad;
+""",
     )
     return kernel, table, constants
 

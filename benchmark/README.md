@@ -29,18 +29,18 @@ Times exclude setup and evaluation.
 
 | Task (tokens) | PyTorch MPS | MLX reference | Optimized MLX | MLX speedup | Accuracy (MPS / MLX) |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| JNLI (128) | 16.59 s | 16.00 s | **10.66 s** | **1.50×** | 83.36% / 84.06% |
-| livedoor (384) | 44.96 s | 38.40 s | **27.70 s** | **1.39×** | 88.79% / 88.79% |
+| JNLI (128) | 16.59 s | 15.92 s | **9.91 s** | **1.61×** | 83.36% / 84.06% |
+| livedoor (384) | 44.96 s | 38.41 s | **27.64 s** | **1.39×** | 88.79% / 88.79% |
 
 Optimized MLX matched the MLX reference byte for byte on final weights
-and validation logits. The two MLX trainers share a [custom embedding backward pass](mlx_common.py) that
-sums repeated token gradients in a fixed order. We haven't timed the default
-MLX lookup separately.
+and validation logits. Both use a [custom embedding backward pass](mlx_common.py)
+to sum repeated token gradients in a fixed order.
 
 Compare `train_s` and `accuracy` in the final JSON line. Matching
 `weights_sha256` and `logits_sha256` verify the two MLX results.
 Omit `--train-size` for the full dataset. The optional `--cls-only` flag
-computes just the first query in the final training layer on either MLX trainer.
+computes just the first query in the final training layer. Apply it to
+both MLX commands when checking hashes. It can change BF16 rounding.
 
 <details>
 <summary>Earlier full training runs at fixed lengths</summary>
@@ -59,6 +59,27 @@ PyTorch MPS scored slightly higher on both tasks in these single-seed runs.
 We haven't isolated the cause of the difference.
 
 </details>
+
+## Default MLX lookup
+
+Use `--native-lookup` to change just the reference trainer's embedding
+lookup to `w[ids]`, including its default backward pass.
+
+```sh
+for task in jnli livedoor; do
+  python -m benchmark.mlx_standard "$task" --train-size 1024 --native-lookup
+done
+```
+
+| Task | Native lookup | Fixed order | Optimized MLX | Speedup vs. native |
+| --- | ---: | ---: | ---: | ---: |
+| JNLI | 15.777 s | 15.923 s | 9.907 s | 1.59× |
+| livedoor | 38.214 s | 38.411 s | 27.635 s | 1.38× |
+
+The reference times differed by less than 1% in these single runs.
+Validation logits matched across all three runs on each task. With native
+lookup, the final weights matched on JNLI and differed on livedoor.
+Use fixed order for byte-level comparisons.
 
 ## Long sequences
 
@@ -133,12 +154,26 @@ At 8,192 tokens, attention checkpointing reduced peak MLX memory to
 The score matrices still scale quadratically. Allow additional memory for
 macOS and other processes.
 
-To check local attention with 8,160 valid tokens and 32 padding tokens, run
-`python -m benchmark.attention --length 8192 --batch 1`. Forward and backward
-together took 11.923 ms versus 64.674 ms for dense MLX (median of 10).
-The output and all three input gradients matched exactly.
-
 </details>
+
+## Attention microbenchmark
+
+```sh
+python -m benchmark.attention --batch 16 --length 384 --repeats 30
+python -m benchmark.attention --batch 1 --length 8192 --repeats 10
+```
+
+Median forward and backward time on the M3 Ultra, using synthetic inputs
+with 32 padding tokens. All outputs and input gradients matched exactly.
+
+| Batch × tokens | Dense MLX | MLX SDPA | Optimized local attention |
+| --- | ---: | ---: | ---: |
+| 16 × 384 | 2.583 ms | 2.579 ms | **1.216 ms** |
+| 1 × 8,192 | 64.736 ms | 64.797 ms | **11.997 ms** |
+
+Each method warms up three times. Execution order rotates and `mx.eval`
+synchronizes each sample. SDPA uses the same explicit mask and pre-scaled
+queries as the other methods.
 
 ## Measurement details
 

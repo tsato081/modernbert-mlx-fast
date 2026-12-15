@@ -97,6 +97,11 @@ def prepare(args):
     return head, tokenize(train, args.train_size, args.seed), tokenize(valid, args.eval_size, 42)
 
 
+def default_batch_size(length):
+    """Keep the default attention score budget close to 16 x 1024²."""
+    return max(1, min(16, (16 * 1024**2) // max(1, length) ** 2))
+
+
 def batches(data, batch_size, seed=None, *, bucket=False):
     ids, mask, labels = data
     order = np.arange(len(ids))
@@ -112,7 +117,8 @@ def batches(data, batch_size, seed=None, *, bucket=False):
     for rows in groups:
         end = ids.shape[1]
         if bucket:
-            end = min(end, (int(lengths[rows].max()) + 127) // 128 * 128)
+            longest = max(1, int(lengths[rows].max()))
+            end = min(end, (longest + 127) // 128 * 128)
         yield ids[rows, :end], mask[rows, :end], labels[rows]
 
 
@@ -164,6 +170,12 @@ def run(name, setup):
             action="store_true",
             help="Compute only the first query in the final training layer.",
         )
+    if name == "mlx_standard":
+        parser.add_argument(
+            "--native-lookup",
+            action="store_true",
+            help="Use MLX indexing and its default gradient for repeated token IDs.",
+        )
     if name == "mlx_fast":
         parser.add_argument(
             "--checkpoint-attention",
@@ -179,13 +191,13 @@ def run(name, setup):
     if args.length is not None and not 4 <= args.length <= 8192:
         parser.error("length must be between 4 and 8192")
     if args.batch_size is None:
-        # Keep the default attention score budget close to 16 x 1024².
-        length = args.length or 1024
-        args.batch_size = max(1, min(16, (16 * 1024**2) // length**2))
+        args.batch_size = default_batch_size(args.length or 1024)
     start = perf_counter()
     head, train, valid = prepare(args)
     options = {
-        key: vars(args)[key] for key in ("cls_only", "checkpoint_attention") if key in vars(args)
+        key: vars(args)[key]
+        for key in ("cls_only", "checkpoint_attention", "native_lookup")
+        if key in vars(args)
     }
     train_epoch, predict, get_weights = setup(args.cache, head, **options)
     ready = perf_counter()

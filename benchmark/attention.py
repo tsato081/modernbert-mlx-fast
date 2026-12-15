@@ -7,7 +7,10 @@ import time
 
 import mlx.core as mx
 
+from modernbert_mlx.attention import supported_device
 from modernbert_mlx.kernels.attention import MAX_LENGTH, fast
+
+from .common import default_batch_size
 
 
 def case(batch, length, padding, *, local=True):
@@ -25,22 +28,29 @@ def case(batch, length, padding, *, local=True):
         masked = mx.where(mask, scores, mx.finfo(scores.dtype).min)
         return mx.softmax(masked, axis=-1, precise=True) @ v
 
+    def sdpa(q, k, v):
+        # Q was already scaled by the fused rotary operation.
+        return mx.fast.scaled_dot_product_attention(q, k, v, scale=1.0, mask=mask)
+
     def run(fn):
         outputs, grads = mx.vjp(fn, [q, k, v], [dy])
         mx.eval(outputs, grads)
         return [*outputs, *grads]
 
     mx.eval(q, k, v, dy, mask)
-    return run, {"dense": dense, "optimized": fast(mask, local=local)}
+    return run, {"dense": dense, "sdpa": sdpa, "optimized": fast(mask, local=local)}
 
 
 def check(run, methods):
     expected = run(methods["dense"])
-    actual = run(methods["optimized"])
-    for name, a, b in zip(("output", "dq", "dk", "dv"), expected, actual, strict=True):
-        if not mx.array_equal(a, b).item():
-            diff = mx.abs(a.astype(mx.float32) - b.astype(mx.float32))
-            raise AssertionError(f"{name} {a.shape}: max absolute error {mx.max(diff).item()}")
+    for method in ("sdpa", "optimized"):
+        actual = run(methods[method])
+        for name, a, b in zip(("output", "dq", "dk", "dv"), expected, actual, strict=True):
+            if not mx.array_equal(a, b).item():
+                diff = mx.abs(a.astype(mx.float32) - b.astype(mx.float32))
+                raise AssertionError(
+                    f"{method} {name} {a.shape}: max absolute error {mx.max(diff).item()}"
+                )
 
 
 def measure(run, methods, repeats, tokens):
@@ -48,11 +58,13 @@ def measure(run, methods, repeats, tokens):
     for fn in methods.values():
         for _ in range(3):
             run(fn)
-    for i in range(repeats):
-        for key in reversed(methods) if i % 2 else methods:
+    keys = list(methods)
+    for _ in range(repeats):
+        for key in keys:
             start = time.perf_counter()
             run(methods[key])
             samples[key].append(time.perf_counter() - start)
+        keys = keys[1:] + keys[:1]
     for key, times in samples.items():
         median = statistics.median(times)
         mad = statistics.median(abs(t - median) for t in times)
@@ -64,14 +76,16 @@ def measure(run, methods, repeats, tokens):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--batch", type=int, help="Default 2, or 1 above 4096 tokens")
+    parser.add_argument(
+        "--batch", type=int, help="Default 16 through 1024 tokens, smaller for longer sequences"
+    )
     parser.add_argument("--length", type=int, default=384)
     parser.add_argument("--padding", type=int, default=32)
     parser.add_argument("--repeats", type=int, default=10)
     parser.add_argument("--check-only", action="store_true")
     args = parser.parse_args()
     if args.batch is None:
-        args.batch = 1 if args.length > 4096 else 2
+        args.batch = default_batch_size(args.length)
     if not (
         1 <= args.batch <= 32
         and 65 <= args.length <= MAX_LENGTH
@@ -83,6 +97,7 @@ def main():
         parser.error("requires the MLX Metal backend")
     mx.set_default_device(mx.gpu)
     print(mx.device_info()["device_name"], "macOS", platform.mac_ver()[0], "MLX", mx.__version__)
+    print("local_attention(auto):", "metal" if supported_device() else "dense")
     mx.random.seed(42)
     for length in (65, 127, 128, 129, 255, 256, 257, 383, 384, 385, 511, 512, 513, 768, 1023, 1024):
         for padding in sorted({0, 1, 65, length}):

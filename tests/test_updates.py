@@ -11,8 +11,9 @@ from mlx.optimizers import AdamW
 from modernbert_mlx.adamw import FusedAdamW
 from modernbert_mlx.attention import supported_device
 from modernbert_mlx.kernels import projection
-from modernbert_mlx.kernels.optimizer import unpack
+from modernbert_mlx.kernels.optimizer import eligible, unpack
 from modernbert_mlx.kernels.updates import Updates
+from modernbert_mlx.kernels.window import merge
 from modernbert_mlx.model import EMBEDDING
 
 
@@ -115,6 +116,23 @@ class TrainingTest(TestCase):
                 for expected, result in zip(ref + grads, actual + fast_grads, strict=True):
                     self.assertTrue(mx.array_equal(expected, result).item())
 
+    def test_merge_rejects_incompatible_buffers(self):
+        table = mx.zeros((2, 768))
+        slots = mx.array([0, -1])
+        schedule = mx.zeros((1, 3))
+        state = [table] * 3
+        active = [table[:1]] * 3
+        with self.assertRaises(ValueError):
+            merge(state, schedule, slots, [table[:, :767]] * 3)
+        with self.assertRaises(ValueError):
+            merge(state, schedule, slots[:1], active)
+        with self.assertRaises(ValueError):
+            merge(state, schedule[:, :2], slots, active)
+
+    def test_vector_alignment(self):
+        self.assertTrue(eligible(mx.zeros(772)))
+        self.assertFalse(eligible(mx.zeros(774)))
+
     def test_optimizer_options(self):
         for options in (dict(betas=(0.8, 0.9)), dict(eps=1e-5), dict(bias_correction=False)):
             with self.assertRaises(ValueError):
@@ -132,7 +150,7 @@ class TrainingTest(TestCase):
         mx.random.seed(42)
         params = {
             EMBEDDING: mx.random.normal((9, 768)),
-            "norm": mx.random.normal((768,)),
+            "norm": mx.random.normal((772,)),
             "bias": mx.zeros((2,)),
         }
         fast = Updates(params, cfg, config)
@@ -162,7 +180,7 @@ class TrainingTest(TestCase):
                 grad[active] = mx.random.normal((active.size, 768))
                 grads = {
                     EMBEDDING: grad,
-                    "norm": mx.random.normal((768,)).astype(mx.bfloat16),
+                    "norm": mx.random.normal((772,)).astype(mx.bfloat16),
                     "bias": mx.random.normal((2,)).astype(mx.bfloat16),
                 }
                 # Apply the reference update to FP32 master weights.

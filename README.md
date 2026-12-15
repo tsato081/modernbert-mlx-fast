@@ -2,8 +2,8 @@
 
 MLX and Metal kernels for [SB Intuitions’ ModernBERT-ja-310M](https://huggingface.co/sbintuitions/modernbert-ja-310m).
 
-On an M3 Ultra, the optimized MLX trainer fine-tuned ModernBERT **1.39–1.50×
-faster than the MLX reference** and **1.56–1.62× faster than PyTorch MPS**
+On an M3 Ultra, the optimized MLX trainer fine-tuned ModernBERT **1.39–1.61×
+faster than the MLX reference** and **1.63–1.67× faster than PyTorch MPS**
 on JNLI and livedoor.
 
 [Run the benchmarks](benchmark/README.md) · [Read the training loop](benchmark/mlx_fast.py) · [Use local attention](#use-local-attention-in-your-own-model)
@@ -12,8 +12,8 @@ on JNLI and livedoor.
 
 | Task | Tokens | PyTorch MPS | MLX reference | Optimized MLX |
 | --- | ---: | ---: | ---: | ---: |
-| JNLI | 128 | 16.59 s | 16.00 s | **10.66 s** |
-| livedoor | 384 | 44.96 s | 38.40 s | **27.70 s** |
+| JNLI | 128 | 16.59 s | 15.92 s | **9.91 s** |
+| livedoor | 384 | 44.96 s | 38.41 s | **27.64 s** |
 
 The optimized trainer matched the MLX reference **byte for byte** on final
 weights and validation logits. [Validation accuracy](benchmark/README.md#training-time-on-an-m3-ultra)
@@ -22,9 +22,9 @@ was similar across all three trainers.
 Each run used 1,024 training examples, batch 16, one epoch and seed 42.
 We timed each trainer once. The [MLX reference](benchmark/mlx_standard.py)
 uses MLX 0.32.5 attention and AdamW. The two MLX trainers share a fixed
-summation order for repeated token gradients.
+summation order for repeated token gradients. See the [default MLX lookup comparison](benchmark/README.md#default-mlx-lookup).
 
-In a separate [full-corpus run](benchmark/README.md#full-corpus-accuracy)
+In an earlier [full-corpus run](benchmark/README.md#full-corpus-accuracy)
 with variable-length batches, optimized MLX trained on all 5,895 livedoor
 articles in **296 s** versus **419 s** for the MLX reference (**1.42×**).
 
@@ -69,9 +69,10 @@ dataset is required.
 .venv/bin/python -m benchmark.attention --check-only
 ```
 
-The tests cover attention outputs and gradients, length bucketing, repeated
-token IDs, projection routing, and AdamW weights and moments. On Macs with
-Metal Performance Primitives, they also check projection outputs and gradients.
+The tests compare outputs and gradients for attention, RoPE, GeGLU and
+supported Metal projections. They also cover batch splitting, bucketing,
+CLS-only training, repeated token IDs and AdamW weights and moments.
+The attention check prints the engine selected by `auto`.
 
 For an optional, memory-intensive check of long sequences and batch splitting, run
 
