@@ -1,0 +1,25 @@
+[build-system]
+requires = ["uv_build>=0.11.2,<0.12"]
+build-backend = "uv_build"
+
+[project]
+name = "modernbert-mlx-fast"
+version = "0.1.0.dev0"
+description = "Experimental ModernBERT training kernels for MLX"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.11"
+dependencies = ["mlx==0.32.5", "numpy>=1.26"]
+
+[project.optional-dependencies]
+benchmark = [
+    "numpy==2.4.2",
+    "tokenizers==0.21.4",
+    "torch==2.8.0",
+    "transformers==4.53.3",
+]
+
+[tool.uv.build-backend]
+module-name = "modernbert_mlx"
+module-root = ""
